@@ -18,6 +18,12 @@
 /Frontend/.next/
 /Frontend/out/
 
+# cloudflare / opennext (Frontend)
+/Frontend/.open-next/
+/Frontend/.wrangler/
+.dev.vars*
+!.dev.vars.example
+
 
 # production/build output
 /build/
