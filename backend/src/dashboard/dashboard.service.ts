@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isCorrectionDescription } from '../savings/savings-breakdown.util';
 
 @Injectable()
 export class DashboardService {
@@ -176,8 +177,11 @@ export class DashboardService {
 
     // Calculate Pemutihan Alert (5 months unpaid wajib)
     let pemutihanAlert = { status: false, monthsUnpaid: 0 };
-    const wajibPayments = approvedPaymentsAll.filter((p) =>
-      (p.description || '').toLowerCase().includes('wajib'),
+    // Admin corrections ("Koreksi Simpanan Wajib") are not monthly deposits.
+    const wajibPayments = approvedPaymentsAll.filter(
+      (p) =>
+        (p.description || '').toLowerCase().includes('wajib') &&
+        !isCorrectionDescription(p.description),
     );
     const latestWajib = wajibPayments.sort(
       (a, b) =>

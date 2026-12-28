@@ -8,6 +8,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { NotificationsService } from '../notifications/notifications.service';
+import { CORRECTION_DESCRIPTION_PREFIX } from '../savings/savings-breakdown.util';
 import * as bcrypt from 'bcrypt';
 
 @Injectable()
@@ -291,6 +292,11 @@ export class UsersService {
             contains: 'wajib',
             mode: 'insensitive',
           },
+          // Admin balance corrections ("Koreksi Simpanan Wajib") are not
+          // monthly deposits and must not reset the 5-month check.
+          NOT: {
+            description: { startsWith: CORRECTION_DESCRIPTION_PREFIX },
+          },
           createdAt: {
             gte: fiveMonthsAgo,
           },
@@ -310,6 +316,9 @@ export class UsersService {
             description: {
               contains: 'wajib',
               mode: 'insensitive',
+            },
+            NOT: {
+              description: { startsWith: CORRECTION_DESCRIPTION_PREFIX },
             },
           },
           orderBy: {

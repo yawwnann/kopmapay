@@ -1,5 +1,7 @@
 import {
   Controller,
+  HttpCode,
+  HttpStatus,
   Post,
   Body,
   Req,
@@ -10,6 +12,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { AdminTransactionsService } from './admin-transactions.service';
 import {
+  AdminAdjustSavingsDto,
   AdminCreateIncomeDto,
   AdminCreateWithdrawalDto,
 } from './dto/admin-transaction.dto';
@@ -81,5 +84,18 @@ export class AdminTransactionsController {
       adminCreateWithdrawalDto,
       proofImageUrl,
     );
+  }
+
+  /**
+   * Admin sets a member's per-type savings balances and emails the member.
+   * Corrections are recorded as approved "Koreksi ..." transactions.
+   */
+  @Post('adjust-savings')
+  @HttpCode(HttpStatus.OK)
+  async adjustSavings(
+    @Body() dto: AdminAdjustSavingsDto,
+    @Req() req: JwtRequest,
+  ) {
+    return this.adminTransactionsService.adjustSavings(req.user.sub, dto);
   }
 }

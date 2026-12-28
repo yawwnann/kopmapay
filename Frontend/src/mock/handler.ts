@@ -1846,6 +1846,38 @@ export async function apiHandler(
       const d = await response.json();
       return wrapBackendResponse(d);
     }
+    if (endpoint === "/admin/transactions/adjust-savings" && method === "POST") {
+      if (USE_MOCK) return createMockResponse({}, "Mock admin adjust savings not supported");
+      const token = getAuthToken();
+      const headers = createHeaders(token, isFormData);
+      const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: isFormData ? data : JSON.stringify(data),
+      });
+      const d = await response.json();
+      if (!response.ok) {
+        return createMockErrorResponse(response.status, d?.message || "Request failed");
+      }
+      return wrapBackendResponse(d);
+    }
+    if (endpoint === "/savings/sync" && method === "POST") {
+      if (USE_MOCK) return createMockResponse({}, "Mock savings sync not supported");
+      const token = getAuthToken();
+      const headers = createHeaders(token, isFormData);
+      const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: isFormData ? data : JSON.stringify(data),
+      });
+      const d = await response.json();
+      if (!response.ok) {
+        return createMockErrorResponse(response.status, d?.message || "Request failed");
+      }
+      return wrapBackendResponse(d);
+    }
 
     throw new Error(`Unknown endpoint: ${endpoint}`);
   } catch (error: any) {

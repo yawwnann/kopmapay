@@ -258,6 +258,10 @@ export const savingsApi = {
   getSavingsHistory: (userId: string): Promise<ApiResponse> => {
     return apiHandler(`/savings/history/${userId}`, "GET");
   },
+
+  syncSavings: (data?: { notifyMembers?: boolean }): Promise<ApiResponse> => {
+    return apiHandler("/savings/sync", "POST", data ?? {});
+  },
 };
 
 // ==================== PROFILE ====================
@@ -404,5 +408,18 @@ export const adminTransactionsApi = {
     }
     // Fallback: JSON biasa
     return apiHandler("/admin/transactions/withdrawal", "POST", data);
+  },
+
+  adjustSavings: (data: {
+    userId: string;
+    pokok: number;
+    wajib: number;
+    sukarela: number;
+    expectedPokok: number;
+    expectedWajib: number;
+    expectedSukarela: number;
+    reason: string;
+  }): Promise<ApiResponse> => {
+    return apiHandler("/admin/transactions/adjust-savings", "POST", data);
   },
 };

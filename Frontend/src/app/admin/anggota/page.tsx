@@ -10,6 +10,7 @@ import {
   paymentsApi,
   withdrawalsApi,
   savingsApi,
+  adminTransactionsApi,
 } from "@/lib/api";
 import { getImageUrl } from "@/lib/getImageUrl";
 import type {
@@ -19,7 +20,7 @@ import type {
   Withdrawal,
   SavingsBreakdown,
 } from "@/types/api.types";
-import { User as UserIcon, Eye } from "lucide-react";
+import { User as UserIcon, Eye, Pencil } from "lucide-react";
 
 type RoleType = "ADMIN" | "ANGGOTA";
 
@@ -76,6 +77,22 @@ function AnggotaContent() {
   const [userPayments, setUserPayments] = useState<Payment[]>([]);
   const [userWithdrawals, setUserWithdrawals] = useState<Withdrawal[]>([]);
   const [userSavings, setUserSavings] = useState<SavingsBreakdown | null>(null);
+
+  // Balance correction state
+  const [correctionModalOpen, setCorrectionModalOpen] = useState(false);
+  const [correctionSnapshot, setCorrectionSnapshot] = useState<{
+    pokok: number;
+    wajib: number;
+    sukarela: number;
+  } | null>(null);
+  const [correctionForm, setCorrectionForm] = useState({
+    pokok: "",
+    wajib: "",
+    sukarela: "",
+    reason: "",
+  });
+  const [correctionLoading, setCorrectionLoading] = useState(false);
+  const [correctionError, setCorrectionError] = useState<string | null>(null);
 
   // Reset password state
   const [resetPasswordModalOpen, setResetPasswordModalOpen] = useState(false);
@@ -355,6 +372,95 @@ function AnggotaContent() {
     setUserPayments([]);
     setUserWithdrawals([]);
     setUserSavings(null);
+  };
+
+  // Balance correction functions
+  const openCorrectionModal = () => {
+    if (!userSavings?.breakdown) return;
+    const snapshot = {
+      pokok: Number(userSavings.breakdown.pokok),
+      wajib: Number(userSavings.breakdown.wajib),
+      sukarela: Number(userSavings.breakdown.sukarela),
+    };
+    setCorrectionSnapshot(snapshot);
+    setCorrectionForm({
+      pokok: String(snapshot.pokok),
+      wajib: String(snapshot.wajib),
+      sukarela: String(snapshot.sukarela),
+      reason: "",
+    });
+    setCorrectionError(null);
+    setMessage(null);
+    setCorrectionModalOpen(true);
+  };
+
+  const handleAdjustSavings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMessage(null);
+    setCorrectionError(null);
+    if (!selectedUser || !correctionSnapshot) return;
+
+    const amountPattern = /^\d+(\.\d{1,2})?$/;
+    const amounts = [
+      { label: "Simpanan Pokok", value: correctionForm.pokok.trim() },
+      { label: "Simpanan Wajib", value: correctionForm.wajib.trim() },
+      { label: "Simpanan Sukarela", value: correctionForm.sukarela.trim() },
+    ];
+
+    for (const amount of amounts) {
+      if (!amount.value || !amountPattern.test(amount.value)) {
+        const err = `${amount.label} harus berupa angka >= 0 dengan maksimal 2 desimal.`;
+        setCorrectionError(err);
+        setMessage({ type: "error", text: err });
+        return;
+      }
+    }
+
+    const reason = correctionForm.reason.trim();
+    if (reason.length < 5 || reason.length > 500) {
+      const err = "Alasan koreksi wajib diisi antara 5 hingga 500 karakter.";
+      setCorrectionError(err);
+      setMessage({ type: "error", text: err });
+      return;
+    }
+
+    setCorrectionLoading(true);
+    try {
+      const response = await adminTransactionsApi.adjustSavings({
+        userId: selectedUser.id,
+        pokok: Number(correctionForm.pokok),
+        wajib: Number(correctionForm.wajib),
+        sukarela: Number(correctionForm.sukarela),
+        expectedPokok: correctionSnapshot.pokok,
+        expectedWajib: correctionSnapshot.wajib,
+        expectedSukarela: correctionSnapshot.sukarela,
+        reason,
+      });
+
+      if (!response.success) {
+        const err =
+          response.message ||
+          (response.data as any)?.message ||
+          "Gagal mengoreksi saldo anggota.";
+        setCorrectionError(err);
+        setMessage({ type: "error", text: err });
+        return;
+      }
+
+      setMessage({
+        type: "success",
+        text: "Saldo anggota berhasil dikoreksi. Notifikasi email telah dikirim kepada anggota.",
+      });
+      setCorrectionModalOpen(false);
+      setCorrectionSnapshot(null);
+      await Promise.all([openDetailModal(selectedUser), loadMembers()]);
+    } catch (error: any) {
+      const err = error?.message || "Gagal mengoreksi saldo anggota.";
+      setCorrectionError(err);
+      setMessage({ type: "error", text: err });
+    } finally {
+      setCorrectionLoading(false);
+    }
   };
 
   // Pagination, Filtering & Sorting
@@ -1215,9 +1321,20 @@ function AnggotaContent() {
 
                   {/* Financial Summary */}
                   <div className="rounded-lg border border-stroke p-6 dark:border-strokedark">
-                    <h4 className="mb-4 text-base font-semibold text-dark dark:text-white">
-                      Ringkasan Keuangan
-                    </h4>
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                      <h4 className="text-base font-semibold text-dark dark:text-white">
+                        Ringkasan Keuangan
+                      </h4>
+                      <button
+                        type="button"
+                        onClick={openCorrectionModal}
+                        disabled={!userSavings?.breakdown}
+                        className="inline-flex items-center gap-2 rounded-lg border border-stroke px-3 py-1.5 text-sm font-medium text-gray-700 transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-strokedark dark:text-gray-300 dark:hover:bg-gray-700"
+                      >
+                        <Pencil className="h-4 w-4" />
+                        Koreksi Saldo
+                      </button>
+                    </div>
                     {(() => {
                       const approvedPayments = userPayments.filter(
                         (p) => p.status === "APPROVED",
@@ -1457,6 +1574,161 @@ function AnggotaContent() {
                 Tutup
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Balance Correction Modal */}
+      {correctionModalOpen && selectedUser && correctionSnapshot && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 p-4">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-lg bg-white p-6 shadow-xl dark:bg-boxdark">
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-semibold text-dark dark:text-white">
+                  Koreksi Saldo
+                </h3>
+                <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                  Atur ulang saldo simpanan <strong>{selectedUser.name}</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!correctionLoading) setCorrectionModalOpen(false);
+                }}
+                className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                aria-label="Tutup"
+              >
+                <svg
+                  className="h-5 w-5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              </button>
+            </div>
+
+            {correctionError && (
+              <div className="mb-4 rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-700 dark:border-red-600 dark:bg-red-900/20 dark:text-red-400">
+                {correctionError}
+              </div>
+            )}
+
+            <form onSubmit={handleAdjustSavings} className="space-y-4">
+              <p className="rounded-md bg-yellow-50 p-3 text-xs text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-400">
+                Saldo yang tampil saat membuka form akan diverifikasi kembali
+                saat menyimpan. Sebuah notifikasi email akan dikirim kepada
+                anggota setelah koreksi berhasil.
+              </p>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                {(
+                  [
+                    { key: "pokok", label: "Simpanan Pokok" },
+                    { key: "wajib", label: "Simpanan Wajib" },
+                    { key: "sukarela", label: "Simpanan Sukarela" },
+                  ] as const
+                ).map(({ key, label }) => (
+                  <div key={key}>
+                    <label className="mb-1.5 block text-sm font-medium text-dark dark:text-white">
+                      {label}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      inputMode="decimal"
+                      required
+                      value={correctionForm[key]}
+                      onChange={(e) =>
+                        setCorrectionForm((prev) => ({
+                          ...prev,
+                          [key]: e.target.value,
+                        }))
+                      }
+                      disabled={correctionLoading}
+                      className="w-full rounded-lg border border-stroke bg-transparent px-4 py-2.5 text-dark outline-none transition focus:border-primary disabled:cursor-not-allowed disabled:opacity-70 dark:border-strokedark dark:text-white dark:focus:border-primary"
+                    />
+                  </div>
+                ))}
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-dark dark:text-white">
+                  Alasan Koreksi
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  minLength={5}
+                  maxLength={500}
+                  value={correctionForm.reason}
+                  onChange={(e) =>
+                    setCorrectionForm((prev) => ({
+                      ...prev,
+                      reason: e.target.value,
+                    }))
+                  }
+                  disabled={correctionLoading}
+                  placeholder="Jelaskan alasan koreksi saldo (5-500 karakter)"
+                  className="w-full rounded-lg border border-stroke bg-transparent px-4 py-2.5 text-dark outline-none transition focus:border-primary disabled:cursor-not-allowed disabled:opacity-70 dark:border-strokedark dark:text-white dark:focus:border-primary"
+                />
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  {correctionForm.reason.trim().length}/500 karakter (minimal 5
+                  karakter)
+                </p>
+              </div>
+
+              <div className="flex justify-end gap-3 border-t border-stroke pt-4 dark:border-strokedark">
+                <button
+                  type="button"
+                  onClick={() => setCorrectionModalOpen(false)}
+                  disabled={correctionLoading}
+                  className="rounded-lg border border-stroke px-4 py-2 font-medium text-gray-600 transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-strokedark dark:text-gray-400 dark:hover:bg-gray-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={correctionLoading}
+                  className="inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 font-medium text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-70"
+                >
+                  {correctionLoading ? (
+                    <>
+                      <svg
+                        className="mr-2 h-4 w-4 animate-spin"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                      >
+                        <circle
+                          className="opacity-25"
+                          cx="12"
+                          cy="12"
+                          r="10"
+                          stroke="currentColor"
+                          strokeWidth="4"
+                        />
+                        <path
+                          className="opacity-75"
+                          fill="currentColor"
+                          d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
+                        />
+                      </svg>
+                      Menyimpan...
+                    </>
+                  ) : (
+                    "Simpan Koreksi"
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

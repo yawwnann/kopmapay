@@ -27,8 +27,10 @@
 
 # production/build output
 /build/
+/dist/
 /Frontend/build/
 /backend/build/
+/backend/dist/
 
 # misc
 .DS_Store

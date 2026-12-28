@@ -13,6 +13,7 @@ import {
   Search,
   Download,
   FileSpreadsheet,
+  RefreshCw,
 } from "lucide-react";
 
 interface SavingRow {
@@ -42,6 +43,7 @@ function KeuanganContent() {
   const [exportingType, setExportingType] = useState<"pdf" | "excel" | null>(
     null,
   );
+  const [isSyncing, setIsSyncing] = useState(false);
   const itemsPerPage = 10;
 
   useEffect(() => {
@@ -104,6 +106,37 @@ function KeuanganContent() {
   const formatDate = (date?: string) => {
     if (!date) return "-";
     return new Date(date).toLocaleDateString("id-ID");
+  };
+
+  const handleSync = async () => {
+    setIsSyncing(true);
+    try {
+      const response = await savingsApi.syncSavings();
+      if (!response.success) {
+        const errorMsg =
+          response.message ||
+          (response.data as any)?.message ||
+          "Gagal menyinkronkan total simpanan.";
+        console.error("Failed to sync savings:", errorMsg);
+        window.alert(errorMsg);
+        return;
+      }
+
+      const updated = Number((response.data as any)?.updated ?? 0);
+      await loadSavings();
+      window.alert(
+        Number.isFinite(updated) && updated > 0
+          ? `Sinkronisasi berhasil. ${updated} saldo anggota diperbarui.`
+          : "Sinkronisasi berhasil. Tidak ada saldo anggota yang diperbarui.",
+      );
+    } catch (error: any) {
+      console.error("Failed to sync savings:", error);
+      window.alert(
+        error?.message || "Gagal menyinkronkan total simpanan. Silakan coba lagi.",
+      );
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
   const getExportFileSuffix = () => {
@@ -336,6 +369,16 @@ function KeuanganContent() {
                 />
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  onClick={handleSync}
+                  disabled={isSyncing || exportingType !== null}
+                  className="inline-flex items-center gap-2 rounded-lg border border-stroke px-3 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-strokedark dark:text-gray-300 dark:hover:bg-gray-700"
+                >
+                  <RefreshCw
+                    className={`h-4 w-4 ${isSyncing ? "animate-spin" : ""}`}
+                  />
+                  {isSyncing ? "Menyinkronkan..." : "Sinkronkan Total"}
+                </button>
                 <button
                   onClick={exportToExcel}
                   disabled={

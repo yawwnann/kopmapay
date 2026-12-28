@@ -29,6 +29,29 @@ export class NotificationsService {
     };
   }
 
+  /**
+   * Persist many notifications with a single query.
+   * Returns the number of notifications created.
+   */
+  async createMany(dtos: CreateNotificationDto[]): Promise<number> {
+    if (dtos.length === 0) {
+      return 0;
+    }
+
+    const result = await this.prisma.notification.createMany({
+      data: dtos.map((dto) => ({
+        userId: dto.userId,
+        type: dto.type,
+        title: dto.title,
+        message: dto.message,
+        actionUrl: dto.actionUrl,
+        isAdmin: dto.isAdminNotification || false,
+      })),
+    });
+
+    return result.count;
+  }
+
   async getUserNotifications(userId: string, role: string) {
     const whereConditions: any = {};
 

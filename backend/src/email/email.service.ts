@@ -1,6 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Resend } from 'resend';
+import {
+  formatRupiah,
+  formatSignedRupiah,
+} from '../common/utils/currency.util';
 
 export interface SendEmailOptions {
   to: string;
@@ -8,6 +12,38 @@ export interface SendEmailOptions {
   html: string;
   text?: string;
 }
+
+/** Per-type savings balances plus the total balance at one point in time. */
+export interface SavingsBalanceSnapshot {
+  pokok: number;
+  wajib: number;
+  sukarela: number;
+  total: number;
+}
+
+/** Escape a dynamic string before interpolating it into email HTML. */
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** e.g. "Senin, 28 Desember 2026 pukul 19.05 WIB" */
+function formatJakartaDateTime(date: Date): string {
+  const formatted = new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    dateStyle: 'full',
+    timeStyle: 'short',
+  }).format(date);
+  return `${formatted} WIB`;
+}
+
+const rupiahHtml = (amount: number): string => escapeHtml(formatRupiah(amount));
+const signedRupiahHtml = (amount: number): string =>
+  escapeHtml(formatSignedRupiah(amount));
 
 @Injectable()
 export class EmailService {
@@ -231,5 +267,167 @@ export class EmailService {
     `;
 
     return this.sendEmail({ to: adminEmail, subject, html });
+  }
+
+  /**
+   * Notify a member that an admin corrected their savings balances
+   * (pokok / wajib / sukarela).
+   */
+  async sendSavingsAdjustmentNotification(
+    to: string,
+    userName: string,
+    before: SavingsBalanceSnapshot,
+    after: SavingsBalanceSnapshot,
+    reason: string,
+    adjustedAt: Date = new Date(),
+  ): Promise<boolean> {
+    const subject = 'Koreksi Saldo Simpanan - KOPMA';
+    const dateText = formatJakartaDateTime(adjustedAt);
+    const rows = [
+      { label: 'Simpanan Pokok', before: before.pokok, after: after.pokok },
+      { label: 'Simpanan Wajib', before: before.wajib, after: after.wajib },
+      {
+        label: 'Simpanan Sukarela',
+        before: before.sukarela,
+        after: after.sukarela,
+      },
+    ];
+    const totalDelta = after.total - before.total;
+    const typeDeltaSum = rows.reduce(
+      (sum, row) => sum + (row.after - row.before),
+      0,
+    );
+    // The stored total is recomputed from transactions, which can also heal an
+    // older mismatch; mention it so the table still adds up for the member.
+    const totalRealigned = Math.abs(totalDelta - typeDeltaSum) >= 0.005;
+
+    const cell = 'padding: 8px; border: 1px solid #ddd;';
+    const labelCell = `${cell} background: #f9fafb;`;
+    const amountCell = `${cell} text-align: right;`;
+    const typeRowsHtml = rows
+      .map(
+        (row) => `
+          <tr>
+            <td style="${labelCell}">${escapeHtml(row.label)}</td>
+            <td style="${amountCell}">${rupiahHtml(row.before)}</td>
+            <td style="${amountCell}">${rupiahHtml(row.after)}</td>
+            <td style="${amountCell}">${signedRupiahHtml(row.after - row.before)}</td>
+          </tr>`,
+      )
+      .join('');
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+        <h1 style="color: #3b82f6;">Koreksi Saldo Simpanan</h1>
+        <p>Halo ${escapeHtml(userName)},</p>
+        <p>Admin KOPMA telah melakukan koreksi saldo simpanan Anda pada <strong>${escapeHtml(dateText)}</strong>. Berikut rinciannya:</p>
+        <table style="border-collapse: collapse; width: 100%; margin: 20px 0;">
+          <tr>
+            <th style="${labelCell} text-align: left;">Jenis Simpanan</th>
+            <th style="${labelCell} text-align: right;">Sebelum</th>
+            <th style="${labelCell} text-align: right;">Sesudah</th>
+            <th style="${labelCell} text-align: right;">Selisih</th>
+          </tr>${typeRowsHtml}
+          <tr>
+            <td style="${labelCell}"><strong>Total Saldo</strong></td>
+            <td style="${amountCell}"><strong>${rupiahHtml(before.total)}</strong></td>
+            <td style="${amountCell}"><strong>${rupiahHtml(after.total)}</strong></td>
+            <td style="${amountCell}"><strong>${signedRupiahHtml(totalDelta)}</strong></td>
+          </tr>
+        </table>
+        ${totalRealigned ? '<p style="color: #6b7280;">Catatan: total saldo juga diselaraskan dengan catatan transaksi Anda.</p>' : ''}
+        <p><strong>Alasan koreksi:</strong><br>${escapeHtml(reason).replace(/\r?\n/g, '<br>')}</p>
+        <p>Jika menurut Anda terdapat kekeliruan, silakan hubungi admin KOPMA.</p>
+        <p style="margin-top: 20px;">Salam,<br>Tim KOPMA</p>
+      </div>
+    `;
+
+    const text = [
+      `Halo ${userName},`,
+      '',
+      `Admin KOPMA telah melakukan koreksi saldo simpanan Anda pada ${dateText}.`,
+      '',
+      ...rows.map(
+        (row) =>
+          `${row.label}: ${formatRupiah(row.before)} -> ${formatRupiah(row.after)} (${formatSignedRupiah(row.after - row.before)})`,
+      ),
+      `Total Saldo: ${formatRupiah(before.total)} -> ${formatRupiah(after.total)} (${formatSignedRupiah(totalDelta)})`,
+      ...(totalRealigned
+        ? ['Catatan: total saldo juga diselaraskan dengan catatan transaksi Anda.']
+        : []),
+      '',
+      `Alasan koreksi: ${reason}`,
+      '',
+      'Jika menurut Anda terdapat kekeliruan, silakan hubungi admin KOPMA.',
+      '',
+      'Salam,',
+      'Tim KOPMA',
+    ].join('\n');
+
+    return this.sendEmail({ to, subject, html, text });
+  }
+
+  /**
+   * Notify a member that their total savings balance was re-synchronised
+   * with their transaction records.
+   */
+  async sendSavingsSyncNotification(
+    to: string,
+    userName: string,
+    totalBefore: number,
+    totalAfter: number,
+    syncedAt: Date = new Date(),
+  ): Promise<boolean> {
+    const subject = 'Penyesuaian Saldo Simpanan - KOPMA';
+    const dateText = formatJakartaDateTime(syncedAt);
+    const delta = totalAfter - totalBefore;
+
+    const cell = 'padding: 8px; border: 1px solid #ddd;';
+    const labelCell = `${cell} background: #f9fafb;`;
+    const amountCell = `${cell} text-align: right;`;
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+        <h1 style="color: #3b82f6;">Penyesuaian Saldo Simpanan</h1>
+        <p>Halo ${escapeHtml(userName)},</p>
+        <p>Total saldo simpanan Anda telah disesuaikan dengan catatan transaksi pada <strong>${escapeHtml(dateText)}</strong>.</p>
+        <table style="border-collapse: collapse; width: 100%; margin: 20px 0;">
+          <tr>
+            <td style="${labelCell}"><strong>Saldo Sebelum</strong></td>
+            <td style="${amountCell}">${rupiahHtml(totalBefore)}</td>
+          </tr>
+          <tr>
+            <td style="${labelCell}"><strong>Saldo Sesudah</strong></td>
+            <td style="${amountCell}">${rupiahHtml(totalAfter)}</td>
+          </tr>
+          <tr>
+            <td style="${labelCell}"><strong>Selisih</strong></td>
+            <td style="${amountCell}">${signedRupiahHtml(delta)}</td>
+          </tr>
+        </table>
+        <p>Penyesuaian ini dilakukan agar total saldo Anda sama dengan jumlah pembayaran yang disetujui dikurangi penarikan yang disetujui. Riwayat transaksi Anda tidak berubah.</p>
+        <p>Jika menurut Anda terdapat kekeliruan, silakan hubungi admin KOPMA.</p>
+        <p style="margin-top: 20px;">Salam,<br>Tim KOPMA</p>
+      </div>
+    `;
+
+    const text = [
+      `Halo ${userName},`,
+      '',
+      `Total saldo simpanan Anda telah disesuaikan dengan catatan transaksi pada ${dateText}.`,
+      '',
+      `Saldo Sebelum: ${formatRupiah(totalBefore)}`,
+      `Saldo Sesudah: ${formatRupiah(totalAfter)}`,
+      `Selisih: ${formatSignedRupiah(delta)}`,
+      '',
+      'Penyesuaian ini dilakukan agar total saldo Anda sama dengan jumlah pembayaran yang disetujui dikurangi penarikan yang disetujui. Riwayat transaksi Anda tidak berubah.',
+      '',
+      'Jika menurut Anda terdapat kekeliruan, silakan hubungi admin KOPMA.',
+      '',
+      'Salam,',
+      'Tim KOPMA',
+    ].join('\n');
+
+    return this.sendEmail({ to, subject, html, text });
   }
 }
